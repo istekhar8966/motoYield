@@ -1,0 +1,28 @@
+{
+  "name": "moto-yield-lite",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "clean": "rm -rf build dist node_modules",
+    "build:debug": "asc assembly/index.ts --config asconfig.json --target debug",
+    "build": "asc assembly/index.ts --config asconfig.json --target release",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/test-motoyield-lite.mjs",
+    "deploy": "node scripts/deploy-motoyield-lite.mjs"
+  },
+  "dependencies": {
+    "@btc-vision/as-bignum": "latest",
+    "@btc-vision/bitcoin": "latest",
+    "@btc-vision/btc-runtime": "latest",
+    "@btc-vision/transaction": "latest",
+    "opnet": "latest"
+  },
+  "devDependencies": {
+    "@btc-vision/opnet-transform": "latest",
+    "@types/node": "latest",
+    "assemblyscript": "latest",
+    "tsx": "latest",
+    "typescript": "latest"
+  }
+}

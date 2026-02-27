@@ -1,6 +1,5 @@
 import { u256 } from '@btc-vision/as-bignum/assembly';
 import {
-    ABIDataTypes,
     Address,
     AddressMemoryMap,
     Blockchain,
@@ -8,194 +7,227 @@ import {
     Calldata,
     EMPTY_POINTER,
     NetEvent,
-    OP_NET,
+    ReentrancyGuard,
+    ReentrancyLevel,
     Revert,
     SafeMath,
     StoredAddress,
     StoredBoolean,
     StoredU256,
-    StoredU32,
 } from '@btc-vision/btc-runtime/runtime';
 import { IERC20, IMotoChef } from './interfaces';
 
+const REWARD_PRECISION: u256 = u256.fromU64(1_000_000_000_000);
+
 class DepositEvent extends NetEvent {
-    constructor(user: Address, amount: u256, totalDeposits: u256) {
-        const writer = new BytesWriter(96);
+    constructor(user: Address, lpAmount: u256, mintedShares: u256, totalShares: u256) {
+        const writer = new BytesWriter(128);
         writer.writeAddress(user);
-        writer.writeU256(amount);
-        writer.writeU256(totalDeposits);
+        writer.writeU256(lpAmount);
+        writer.writeU256(mintedShares);
+        writer.writeU256(totalShares);
         super('Deposit', writer);
     }
 }
 
 class WithdrawEvent extends NetEvent {
-    constructor(user: Address, amount: u256, rewardPaid: u256, totalDeposits: u256) {
-        const writer = new BytesWriter(128);
+    constructor(user: Address, burnedShares: u256, lpOut: u256, rewardOut: u256, totalShares: u256) {
+        const writer = new BytesWriter(160);
         writer.writeAddress(user);
-        writer.writeU256(amount);
-        writer.writeU256(rewardPaid);
-        writer.writeU256(totalDeposits);
+        writer.writeU256(burnedShares);
+        writer.writeU256(lpOut);
+        writer.writeU256(rewardOut);
+        writer.writeU256(totalShares);
         super('Withdraw', writer);
     }
 }
 
 class HarvestEvent extends NetEvent {
-    constructor(caller: Address, harvested: u256, totalHarvested: u256) {
-        const writer = new BytesWriter(96);
+    constructor(caller: Address, harvested: u256, totalHarvested: u256, accRewardPerShare: u256) {
+        const writer = new BytesWriter(128);
         writer.writeAddress(caller);
         writer.writeU256(harvested);
         writer.writeU256(totalHarvested);
+        writer.writeU256(accRewardPerShare);
         super('Harvest', writer);
     }
 }
 
 class EmergencyWithdrawEvent extends NetEvent {
-    constructor(owner: Address, unstakedAmount: u256) {
+    constructor(owner: Address, unstakedLpAmount: u256) {
         const writer = new BytesWriter(64);
         writer.writeAddress(owner);
-        writer.writeU256(unstakedAmount);
+        writer.writeU256(unstakedLpAmount);
         super('EmergencyWithdraw', writer);
     }
 }
 
 @final
-export class MotoYieldLite extends OP_NET {
-    private readonly balancesPointer: u16 = Blockchain.nextPointer;
+export class MotoYieldLite extends ReentrancyGuard {
+    protected readonly reentrancyLevel: ReentrancyLevel = ReentrancyLevel.STANDARD;
+
+    private readonly userSharesPointer: u16 = Blockchain.nextPointer;
+    private readonly userRewardDebtPointer: u16 = Blockchain.nextPointer;
+    private readonly userPendingRewardsPointer: u16 = Blockchain.nextPointer;
+
+    private readonly totalSharesPointer: u16 = Blockchain.nextPointer;
     private readonly totalDepositsPointer: u16 = Blockchain.nextPointer;
+    private readonly totalHarvestedPointer: u16 = Blockchain.nextPointer;
+    private readonly accRewardPerSharePointer: u16 = Blockchain.nextPointer;
+
     private readonly lpTokenPointer: u16 = Blockchain.nextPointer;
+    private readonly rewardTokenPointer: u16 = Blockchain.nextPointer;
     private readonly motoChefPointer: u16 = Blockchain.nextPointer;
     private readonly poolIdPointer: u16 = Blockchain.nextPointer;
-    private readonly totalHarvestedPointer: u16 = Blockchain.nextPointer;
+
     private readonly ownerPointer: u16 = Blockchain.nextPointer;
     private readonly pausedPointer: u16 = Blockchain.nextPointer;
-    private readonly enteredPointer: u16 = Blockchain.nextPointer;
 
-    private readonly balances: AddressMemoryMap;
+    private readonly userShares: AddressMemoryMap = new AddressMemoryMap(this.userSharesPointer);
+    private readonly userRewardDebt: AddressMemoryMap = new AddressMemoryMap(this.userRewardDebtPointer);
+    private readonly userPendingRewards: AddressMemoryMap = new AddressMemoryMap(this.userPendingRewardsPointer);
+
+    private readonly _totalShares: StoredU256 = new StoredU256(this.totalSharesPointer, EMPTY_POINTER);
     private readonly _totalDeposits: StoredU256 = new StoredU256(this.totalDepositsPointer, EMPTY_POINTER);
-    private readonly _lpToken: StoredAddress = new StoredAddress(this.lpTokenPointer);
-    private readonly _motoChef: StoredAddress = new StoredAddress(this.motoChefPointer);
-    private readonly _poolId: StoredU32 = new StoredU32(this.poolIdPointer, 0);
     private readonly _totalHarvested: StoredU256 = new StoredU256(this.totalHarvestedPointer, EMPTY_POINTER);
+    private readonly _accRewardPerShare: StoredU256 = new StoredU256(this.accRewardPerSharePointer, EMPTY_POINTER);
+
+    private readonly _lpToken: StoredAddress = new StoredAddress(this.lpTokenPointer);
+    private readonly _rewardToken: StoredAddress = new StoredAddress(this.rewardTokenPointer);
+    private readonly _motoChef: StoredAddress = new StoredAddress(this.motoChefPointer);
+    private readonly _poolId: StoredU256 = new StoredU256(this.poolIdPointer, EMPTY_POINTER);
+
     private readonly _owner: StoredAddress = new StoredAddress(this.ownerPointer);
     private readonly _paused: StoredBoolean = new StoredBoolean(this.pausedPointer, false);
-    private readonly _entered: StoredBoolean = new StoredBoolean(this.enteredPointer, false);
 
     public constructor() {
         super();
-        this.balances = new AddressMemoryMap(this.balancesPointer);
     }
 
     public override onDeployment(calldata: Calldata): void {
         const lpTokenAddress = calldata.readAddress();
+        const rewardTokenAddress = calldata.readAddress();
         const motoChefAddress = calldata.readAddress();
         const poolId = calldata.readU32();
 
         if (lpTokenAddress.equals(Address.zero())) {
             throw new Revert('Invalid LP token');
         }
-
+        if (rewardTokenAddress.equals(Address.zero())) {
+            throw new Revert('Invalid reward token');
+        }
         if (motoChefAddress.equals(Address.zero())) {
             throw new Revert('Invalid MotoChef');
         }
 
         this._lpToken.value = lpTokenAddress;
+        this._rewardToken.value = rewardTokenAddress;
         this._motoChef.value = motoChefAddress;
-        this._poolId.value = poolId;
+        this._poolId.value = u256.fromU64(poolId as u64);
         this._owner.value = Blockchain.tx.origin;
     }
 
     @method({ name: 'amount', type: ABIDataTypes.UINT256 })
-    @returns({ name: 'success', type: ABIDataTypes.BOOL })
+    @returns({ name: 'mintedShares', type: ABIDataTypes.UINT256 })
     @emit('Deposit')
     public deposit(calldata: Calldata): BytesWriter {
         this.requireNotPaused();
-        this.enter();
 
-        try {
-            const amount = calldata.readU256();
-            if (amount <= u256.Zero) {
-                throw new Revert('Amount must be > 0');
-            }
-
-            const sender = Blockchain.tx.sender;
-            IERC20.transferFrom(this._lpToken.value, sender, Blockchain.contractAddress, amount);
-
-            // Reset then set approval to support strict ERC20 implementations.
-            IERC20.approve(this._lpToken.value, this._motoChef.value, u256.Zero);
-            IERC20.approve(this._lpToken.value, this._motoChef.value, amount);
-
-            IMotoChef.deposit(this._motoChef.value, this._poolId.value, amount);
-
-            const newBalance = SafeMath.add(this.balances.get(sender), amount);
-            const newTotalDeposits = SafeMath.add(this._totalDeposits.value, amount);
-
-            this.balances.set(sender, newBalance);
-            this._totalDeposits.value = newTotalDeposits;
-
-            this.emitEvent(new DepositEvent(sender, amount, newTotalDeposits));
-            const writer = new BytesWriter(1);
-            writer.writeBoolean(true);
-            return writer;
-        } finally {
-            this.exit();
+        const amount = calldata.readU256();
+        if (amount <= u256.Zero) {
+            throw new Revert('Amount must be > 0');
         }
+
+        const sender = Blockchain.tx.sender;
+        this.accrueUser(sender);
+
+        const totalSharesBefore = this._totalShares.value;
+        const totalDepositsBefore = this._totalDeposits.value;
+
+        let mintedShares = amount;
+        if (totalSharesBefore > u256.Zero && totalDepositsBefore > u256.Zero) {
+            mintedShares = SafeMath.div(SafeMath.mul(amount, totalSharesBefore), totalDepositsBefore);
+        }
+        if (mintedShares <= u256.Zero) {
+            throw new Revert('Zero shares minted');
+        }
+
+        IERC20.transferFrom(this._lpToken.value, sender, Blockchain.contractAddress, amount);
+        IERC20.approve(this._lpToken.value, this._motoChef.value, u256.Zero);
+        IERC20.approve(this._lpToken.value, this._motoChef.value, amount);
+        IMotoChef.deposit(this._motoChef.value, this._poolId.value, amount);
+
+        const newUserShares = SafeMath.add(this.userShares.get(sender), mintedShares);
+        const newTotalShares = SafeMath.add(totalSharesBefore, mintedShares);
+        const newTotalDeposits = SafeMath.add(totalDepositsBefore, amount);
+
+        this.userShares.set(sender, newUserShares);
+        this._totalShares.value = newTotalShares;
+        this._totalDeposits.value = newTotalDeposits;
+        this.userRewardDebt.set(sender, this.currentAccruedReward(newUserShares));
+
+        this.emitEvent(new DepositEvent(sender, amount, mintedShares, newTotalShares));
+
+        const writer = new BytesWriter(32);
+        writer.writeU256(mintedShares);
+        return writer;
     }
 
-    @method({ name: 'amount', type: ABIDataTypes.UINT256 })
-    @returns({ name: 'success', type: ABIDataTypes.BOOL })
+    @method({ name: 'shareAmount', type: ABIDataTypes.UINT256 })
+    @returns({ name: 'lpOut', type: ABIDataTypes.UINT256 }, { name: 'rewardOut', type: ABIDataTypes.UINT256 })
     @emit('Withdraw')
     public withdraw(calldata: Calldata): BytesWriter {
         this.requireNotPaused();
-        this.enter();
 
-        try {
-            const amount = calldata.readU256();
-            if (amount <= u256.Zero) {
-                throw new Revert('Amount must be > 0');
-            }
-
-            const sender = Blockchain.tx.sender;
-            const userBalance = this.balances.get(sender);
-            if (userBalance < amount) {
-                throw new Revert('Insufficient user balance');
-            }
-
-            const currentTotalDeposits = this._totalDeposits.value;
-            if (currentTotalDeposits <= u256.Zero) {
-                throw new Revert('No deposits');
-            }
-
-            // userShare = amount / totalDeposits (as requested by spec).
-            const userShare = SafeMath.div(amount, currentTotalDeposits);
-            let pendingReward = SafeMath.mul(this._totalHarvested.value, userShare);
-
-            IMotoChef.withdraw(this._motoChef.value, this._poolId.value, amount);
-            IERC20.transfer(this._lpToken.value, sender, amount);
-
-            // Lite assumption: reward token is the same token tracked by totalHarvested accounting.
-            const rewardAvailable = this._totalHarvested.value;
-            if (pendingReward > rewardAvailable) {
-                pendingReward = rewardAvailable;
-            }
-
-            if (pendingReward > u256.Zero) {
-                IERC20.transfer(this._lpToken.value, sender, pendingReward);
-                this._totalHarvested.value = SafeMath.sub(this._totalHarvested.value, pendingReward);
-            }
-
-            const newUserBalance = SafeMath.sub(userBalance, amount);
-            const newTotalDeposits = SafeMath.sub(currentTotalDeposits, amount);
-            this.balances.set(sender, newUserBalance);
-            this._totalDeposits.value = newTotalDeposits;
-
-            this.emitEvent(new WithdrawEvent(sender, amount, pendingReward, newTotalDeposits));
-
-            const writer = new BytesWriter(1);
-            writer.writeBoolean(true);
-            return writer;
-        } finally {
-            this.exit();
+        const shareAmount = calldata.readU256();
+        if (shareAmount <= u256.Zero) {
+            throw new Revert('Shares must be > 0');
         }
+
+        const sender = Blockchain.tx.sender;
+        const userSharesBefore = this.userShares.get(sender);
+        if (userSharesBefore < shareAmount) {
+            throw new Revert('Insufficient shares');
+        }
+
+        const totalSharesBefore = this._totalShares.value;
+        const totalDepositsBefore = this._totalDeposits.value;
+        if (totalSharesBefore <= u256.Zero || totalDepositsBefore <= u256.Zero) {
+            throw new Revert('No liquidity');
+        }
+
+        this.accrueUser(sender);
+
+        const lpOut = SafeMath.div(SafeMath.mul(shareAmount, totalDepositsBefore), totalSharesBefore);
+        if (lpOut <= u256.Zero) {
+            throw new Revert('Zero LP out');
+        }
+
+        const newUserShares = SafeMath.sub(userSharesBefore, shareAmount);
+        const newTotalShares = SafeMath.sub(totalSharesBefore, shareAmount);
+        const newTotalDeposits = SafeMath.sub(totalDepositsBefore, lpOut);
+
+        this.userShares.set(sender, newUserShares);
+        this._totalShares.value = newTotalShares;
+        this._totalDeposits.value = newTotalDeposits;
+
+        IMotoChef.withdraw(this._motoChef.value, this._poolId.value, lpOut);
+        IERC20.transfer(this._lpToken.value, sender, lpOut);
+
+        const rewardOut = this.userPendingRewards.get(sender);
+        if (rewardOut > u256.Zero) {
+            this.userPendingRewards.set(sender, u256.Zero);
+            IERC20.transfer(this._rewardToken.value, sender, rewardOut);
+        }
+
+        this.userRewardDebt.set(sender, this.currentAccruedReward(newUserShares));
+
+        this.emitEvent(new WithdrawEvent(sender, shareAmount, lpOut, rewardOut, newTotalShares));
+
+        const writer = new BytesWriter(64);
+        writer.writeU256(lpOut);
+        writer.writeU256(rewardOut);
+        return writer;
     }
 
     @method()
@@ -203,67 +235,92 @@ export class MotoYieldLite extends OP_NET {
     @emit('Harvest')
     public harvest(_calldata: Calldata): BytesWriter {
         this.requireNotPaused();
-        this.enter();
 
-        try {
-            const balanceBefore = IERC20.balanceOf(this._lpToken.value, Blockchain.contractAddress);
-            let availableBefore = u256.Zero;
-            if (balanceBefore > this._totalDeposits.value) {
-                availableBefore = SafeMath.sub(balanceBefore, this._totalDeposits.value);
-            }
-
-            IMotoChef.claimRewards(this._motoChef.value, this._poolId.value);
-
-            const balanceAfter = IERC20.balanceOf(this._lpToken.value, Blockchain.contractAddress);
-            let availableAfter = u256.Zero;
-            if (balanceAfter > this._totalDeposits.value) {
-                availableAfter = SafeMath.sub(balanceAfter, this._totalDeposits.value);
-            }
-
-            let harvested = u256.Zero;
-            if (availableAfter > availableBefore) {
-                harvested = SafeMath.sub(availableAfter, availableBefore);
-            }
-            this._totalHarvested.value = SafeMath.add(this._totalHarvested.value, harvested);
-
-            this.emitEvent(new HarvestEvent(Blockchain.tx.sender, harvested, this._totalHarvested.value));
-
-            const writer = new BytesWriter(32);
-            writer.writeU256(harvested);
-            return writer;
-        } finally {
-            this.exit();
+        if (this._totalShares.value <= u256.Zero) {
+            throw new Revert('No shares');
         }
+
+        const rewardToken = this._rewardToken.value;
+        const beforeBalance = IERC20.balanceOf(rewardToken, Blockchain.contractAddress);
+
+        IMotoChef.claimRewards(this._motoChef.value, this._poolId.value);
+
+        const afterBalance = IERC20.balanceOf(rewardToken, Blockchain.contractAddress);
+        if (afterBalance < beforeBalance) {
+            throw new Revert('Invalid harvest delta');
+        }
+
+        const harvested = SafeMath.sub(afterBalance, beforeBalance);
+        if (harvested > u256.Zero) {
+            const rewardIncrement = SafeMath.div(SafeMath.mul(harvested, REWARD_PRECISION), this._totalShares.value);
+            this._accRewardPerShare.value = SafeMath.add(this._accRewardPerShare.value, rewardIncrement);
+            this._totalHarvested.value = SafeMath.add(this._totalHarvested.value, harvested);
+        }
+
+        this.emitEvent(
+            new HarvestEvent(
+                Blockchain.tx.sender,
+                harvested,
+                this._totalHarvested.value,
+                this._accRewardPerShare.value,
+            ),
+        );
+
+        const writer = new BytesWriter(32);
+        writer.writeU256(harvested);
+        return writer;
     }
 
     @method()
-    @returns({ name: 'success', type: ABIDataTypes.BOOL })
+    @returns({ name: 'unstakedLp', type: ABIDataTypes.UINT256 })
     @emit('EmergencyWithdraw')
     public emergencyWithdraw(_calldata: Calldata): BytesWriter {
         this.onlyOwner();
-        this.enter();
 
-        try {
-            IMotoChef.emergencyWithdraw(this._motoChef.value, this._poolId.value);
-            this._paused.value = true;
+        IMotoChef.emergencyWithdraw(this._motoChef.value, this._poolId.value);
+        this._paused.value = true;
 
-            const unstakedAmount = IERC20.balanceOf(this._lpToken.value, Blockchain.contractAddress);
-            this.emitEvent(new EmergencyWithdrawEvent(Blockchain.tx.sender, unstakedAmount));
+        const unstaked = IERC20.balanceOf(this._lpToken.value, Blockchain.contractAddress);
+        this.emitEvent(new EmergencyWithdrawEvent(Blockchain.tx.sender, unstaked));
 
-            const writer = new BytesWriter(1);
-            writer.writeBoolean(true);
-            return writer;
-        } finally {
-            this.exit();
-        }
+        const writer = new BytesWriter(32);
+        writer.writeU256(unstaked);
+        return writer;
     }
 
     @method({ name: 'account', type: ABIDataTypes.ADDRESS })
-    @returns({ name: 'balance', type: ABIDataTypes.UINT256 })
-    public balanceOf(calldata: Calldata): BytesWriter {
+    @returns({ name: 'pendingReward', type: ABIDataTypes.UINT256 })
+    public pendingReward(calldata: Calldata): BytesWriter {
+        const account = calldata.readAddress();
+
+        const shares = this.userShares.get(account);
+        const rewardDebt = this.userRewardDebt.get(account);
+        let pending = this.userPendingRewards.get(account);
+
+        const accrued = this.currentAccruedReward(shares);
+        if (accrued > rewardDebt) {
+            pending = SafeMath.add(pending, SafeMath.sub(accrued, rewardDebt));
+        }
+
+        const writer = new BytesWriter(32);
+        writer.writeU256(pending);
+        return writer;
+    }
+
+    @method({ name: 'account', type: ABIDataTypes.ADDRESS })
+    @returns({ name: 'shares', type: ABIDataTypes.UINT256 })
+    public sharesOf(calldata: Calldata): BytesWriter {
         const account = calldata.readAddress();
         const writer = new BytesWriter(32);
-        writer.writeU256(this.balances.get(account));
+        writer.writeU256(this.userShares.get(account));
+        return writer;
+    }
+
+    @method()
+    @returns({ name: 'totalShares', type: ABIDataTypes.UINT256 })
+    public totalShares(_calldata: Calldata): BytesWriter {
+        const writer = new BytesWriter(32);
+        writer.writeU256(this._totalShares.value);
         return writer;
     }
 
@@ -284,10 +341,26 @@ export class MotoYieldLite extends OP_NET {
     }
 
     @method()
+    @returns({ name: 'accRewardPerShare', type: ABIDataTypes.UINT256 })
+    public accRewardPerShare(_calldata: Calldata): BytesWriter {
+        const writer = new BytesWriter(32);
+        writer.writeU256(this._accRewardPerShare.value);
+        return writer;
+    }
+
+    @method()
     @returns({ name: 'lpToken', type: ABIDataTypes.ADDRESS })
     public lpToken(_calldata: Calldata): BytesWriter {
         const writer = new BytesWriter(32);
         writer.writeAddress(this._lpToken.value);
+        return writer;
+    }
+
+    @method()
+    @returns({ name: 'rewardToken', type: ABIDataTypes.ADDRESS })
+    public rewardToken(_calldata: Calldata): BytesWriter {
+        const writer = new BytesWriter(32);
+        writer.writeAddress(this._rewardToken.value);
         return writer;
     }
 
@@ -300,10 +373,10 @@ export class MotoYieldLite extends OP_NET {
     }
 
     @method()
-    @returns({ name: 'poolId', type: ABIDataTypes.UINT32 })
+    @returns({ name: 'poolId', type: ABIDataTypes.UINT256 })
     public poolId(_calldata: Calldata): BytesWriter {
-        const writer = new BytesWriter(4);
-        writer.writeU32(this._poolId.value);
+        const writer = new BytesWriter(32);
+        writer.writeU256(this._poolId.value);
         return writer;
     }
 
@@ -313,6 +386,43 @@ export class MotoYieldLite extends OP_NET {
         const writer = new BytesWriter(1);
         writer.writeBoolean(this._paused.value);
         return writer;
+    }
+
+    @method({ name: 'newRewardToken', type: ABIDataTypes.ADDRESS })
+    @returns({ name: 'success', type: ABIDataTypes.BOOL })
+    public setRewardToken(calldata: Calldata): BytesWriter {
+        this.onlyOwner();
+        const token = calldata.readAddress();
+        if (token.equals(Address.zero())) {
+            throw new Revert('Invalid reward token');
+        }
+
+        this._rewardToken.value = token;
+
+        const writer = new BytesWriter(1);
+        writer.writeBoolean(true);
+        return writer;
+    }
+
+    private accrueUser(account: Address): void {
+        const shares = this.userShares.get(account);
+        const debt = this.userRewardDebt.get(account);
+
+        const accrued = this.currentAccruedReward(shares);
+        if (accrued > debt) {
+            const delta = SafeMath.sub(accrued, debt);
+            const pending = this.userPendingRewards.get(account);
+            this.userPendingRewards.set(account, SafeMath.add(pending, delta));
+        }
+
+        this.userRewardDebt.set(account, accrued);
+    }
+
+    private currentAccruedReward(shares: u256): u256 {
+        if (shares <= u256.Zero) {
+            return u256.Zero;
+        }
+        return SafeMath.div(SafeMath.mul(shares, this._accRewardPerShare.value), REWARD_PRECISION);
     }
 
     private onlyOwner(): void {
@@ -325,16 +435,5 @@ export class MotoYieldLite extends OP_NET {
         if (this._paused.value) {
             throw new Revert('Contract paused');
         }
-    }
-
-    private enter(): void {
-        if (this._entered.value) {
-            throw new Revert('ReentrancyGuard: reentrant call');
-        }
-        this._entered.value = true;
-    }
-
-    private exit(): void {
-        this._entered.value = false;
     }
 }

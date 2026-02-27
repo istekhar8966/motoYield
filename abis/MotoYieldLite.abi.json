@@ -1,0 +1,327 @@
+{
+    "functions": [
+        {
+            "name": "deposit",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [
+                {
+                    "name": "amount",
+                    "type": "UINT256"
+                }
+            ],
+            "outputs": [
+                {
+                    "name": "mintedShares",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "withdraw",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [
+                {
+                    "name": "shareAmount",
+                    "type": "UINT256"
+                }
+            ],
+            "outputs": [
+                {
+                    "name": "lpOut",
+                    "type": "UINT256"
+                },
+                {
+                    "name": "rewardOut",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "harvest",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "harvested",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "emergencyWithdraw",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "unstakedLp",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "pendingReward",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [
+                {
+                    "name": "account",
+                    "type": "ADDRESS"
+                }
+            ],
+            "outputs": [
+                {
+                    "name": "pendingReward",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "sharesOf",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [
+                {
+                    "name": "account",
+                    "type": "ADDRESS"
+                }
+            ],
+            "outputs": [
+                {
+                    "name": "shares",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "totalShares",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "totalShares",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "totalDeposits",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "totalDeposits",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "totalHarvested",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "totalHarvested",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "accRewardPerShare",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "accRewardPerShare",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "lpToken",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "lpToken",
+                    "type": "ADDRESS"
+                }
+            ]
+        },
+        {
+            "name": "rewardToken",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "rewardToken",
+                    "type": "ADDRESS"
+                }
+            ]
+        },
+        {
+            "name": "motoChef",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "motoChef",
+                    "type": "ADDRESS"
+                }
+            ]
+        },
+        {
+            "name": "poolId",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "poolId",
+                    "type": "UINT256"
+                }
+            ]
+        },
+        {
+            "name": "paused",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [],
+            "outputs": [
+                {
+                    "name": "paused",
+                    "type": "BOOL"
+                }
+            ]
+        },
+        {
+            "name": "setRewardToken",
+            "type": "Function",
+            "payable": false,
+            "onlyOwner": false,
+            "inputs": [
+                {
+                    "name": "newRewardToken",
+                    "type": "ADDRESS"
+                }
+            ],
+            "outputs": [
+                {
+                    "name": "success",
+                    "type": "BOOL"
+                }
+            ]
+        }
+    ],
+    "events": [
+        {
+            "name": "Deposit",
+            "values": [
+                {
+                    "name": "user",
+                    "type": "ADDRESS"
+                },
+                {
+                    "name": "lpAmount",
+                    "type": "UINT256"
+                },
+                {
+                    "name": "mintedShares",
+                    "type": "UINT256"
+                },
+                {
+                    "name": "totalShares",
+                    "type": "UINT256"
+                }
+            ],
+            "type": "Event"
+        },
+        {
+            "name": "Withdraw",
+            "values": [
+                {
+                    "name": "user",
+                    "type": "ADDRESS"
+                },
+                {
+                    "name": "burnedShares",
+                    "type": "UINT256"
+                },
+                {
+                    "name": "lpOut",
+                    "type": "UINT256"
+                },
+                {
+                    "name": "rewardOut",
+                    "type": "UINT256"
+                },
+                {
+                    "name": "totalShares",
+                    "type": "UINT256"
+                }
+            ],
+            "type": "Event"
+        },
+        {
+            "name": "Harvest",
+            "values": [
+                {
+                    "name": "caller",
+                    "type": "ADDRESS"
+                },
+                {
+                    "name": "harvested",
+                    "type": "UINT256"
+                },
+                {
+                    "name": "totalHarvested",
+                    "type": "UINT256"
+                },
+                {
+                    "name": "accRewardPerShare",
+                    "type": "UINT256"
+                }
+            ],
+            "type": "Event"
+        },
+        {
+            "name": "EmergencyWithdraw",
+            "values": [
+                {
+                    "name": "owner",
+                    "type": "ADDRESS"
+                },
+                {
+                    "name": "unstakedLpAmount",
+                    "type": "UINT256"
+                }
+            ],
+            "type": "Event"
+        }
+    ]
+}

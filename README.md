@@ -1,68 +1,81 @@
-# MotoYield Lite (OP_NET)
+# MotoYieldLite (OP_NET)
 
-Minimal single-contract LP yield vault for OP_NET testnet.
+Minimal, production-oriented LP vault contract for OP_NET testnet with correct share-based reward accounting.
 
-## What It Does
+## Features
 
-- Accepts LP token deposits
-- Stakes LP into MotoChef
-- Supports manual reward harvest
-- Allows proportional withdrawals
-- Tracks per-user balances + totals
-- Emits events for deposit/withdraw/harvest/emergencyWithdraw
+- LP deposits staked into MotoChef
+- Share mint/burn model for fair ownership
+- Manual harvest with reward checkpoint accounting
+- Fair rewards across multi-user and staggered deposits
+- Partial/full withdraw by shares
+- Reentrancy protection and safe math
+- Owner emergency withdraw with pause
+- Events: `Deposit`, `Withdraw`, `Harvest`, `EmergencyWithdraw`
 
-## Contract
+## Project Layout
 
-- Name: `MotoYieldLite`
-- File: `assembly/contracts/MotoYieldLite.ts`
+- `assembly/contracts/MotoYieldLite.ts`: contract
+- `assembly/contracts/interfaces.ts`: IERC20 + IMotoChef
+- `assembly/index.ts`: OP_NET entrypoint
+- `scripts/deploy-motoyield-lite.sh`: deployment wrapper
+- `scripts/deploy-motoyield-lite.mjs`: deployment/signing script
+- `scripts/test-motoyield-lite.mjs`: accounting tests
+- `scripts/interact-motoyield-lite.ts`: interaction template
 
-## Constructor Parameters (onDeployment calldata order)
+## Build
 
-1. `lpTokenAddress: Address`
-2. `motoChefAddress: Address`
-3. `poolId: u32`
+1. Install dependencies:
+```bash
+npm install
+```
 
-## Security Controls
+2. Compile contract:
+```bash
+npm run build
+```
 
-- Input validation (`amount > 0`, balance checks, non-zero addresses)
-- Reentrancy protection (`enter` / `exit` lock)
-- Owner-gated emergency withdrawal
-- Pause-on-emergency behavior
-- Safe arithmetic through `SafeMath`
+Output: `build/MotoYieldLite.wasm` and `build/MotoYieldLite.wat`
 
-## Deploy (OP_NET testnet)
+## Deploy
 
-1. Compile contract to WASM/ABI with your OP_NET pipeline.
-2. Encode deployment calldata in the constructor order above.
-3. Deploy `MotoYieldLite` with:
-   - `lpTokenAddress`: testnet LP token
-   - `motoChefAddress`: testnet MotoChef
-   - `poolId`: target pool id
-4. Verify read methods:
-   - `lpToken()`
-   - `motoChef()`
-   - `poolId()`
-   - `paused()`
+Use deployment script with constructor args in this order:
 
-## Interaction Flow
+1. `lpToken: Address`
+2. `rewardToken: Address`
+3. `motoChef: Address`
+4. `poolId: u32`
 
-1. User approves `MotoYieldLite` to spend LP tokens
-2. User calls `deposit(amount)`
-3. Any user can call `harvest()`
-4. User calls `withdraw(amount)`
-5. Owner can call `emergencyWithdraw()` if needed
+```bash
+export OPNET_MNEMONIC="your twelve or twenty-four word mnemonic"
+./scripts/deploy-motoyield-lite.sh <lpToken> <rewardToken> <motoChef> <poolId> [testnet]
+```
 
-## Events
+The script:
+- builds `build/MotoYieldLite.wasm`
+- fetches UTXOs and challenge from OP_NET RPC
+- signs deployment with your wallet keys
+- broadcasts funding + deployment transactions
 
-- `Deposit(user, amount, totalDeposits)`
-- `Withdraw(user, amount, rewardPaid, totalDeposits)`
-- `Harvest(caller, harvested, totalHarvested)`
-- `EmergencyWithdraw(owner, unstakedAmount)`
+## Test
 
-## Example Script
+Run accounting tests:
+```bash
+npm test
+```
 
-See `scripts/interact-motoyield-lite.ts`.
+Covers:
+- deposit & share minting
+- harvest reward accrual
+- multi-user fairness
+- partial withdraw
+- emergency pause behavior
 
-## Important Lite Assumption
+## Interact
 
-This minimal version uses a single-token reward accounting path for simplicity. If MotoChef rewards are paid in a different token than LP, add a `rewardToken` storage field and transfer rewards from that token contract.
+Use the template:
+```bash
+node scripts/interact-motoyield-lite.ts
+```
+
+Update it with your generated OP_NET bindings/client calls.

@@ -1,36 +1,34 @@
 /*
-Example interaction script for OP_NET testnet.
-Update placeholders before running.
+Sample interaction flow for MotoYieldLite on OP_NET testnet.
+Replace binding/client calls with your generated SDK methods.
 */
 
-import { Address } from '@btc-vision/transaction';
-// Replace with your generated bindings/client package for deployed contract.
-
 async function main(): Promise<void> {
-    const contractAddress = Address.fromString('tb1p...motoyieldlite');
-    const lpAmount = 1_000_000n;
+  const sharesToWithdraw = 500_000n;
+  const depositAmount = 1_000_000n;
 
-    // Pseudo-code; adapt to your OP_NET SDK wrapper.
-    // const contract = await MotoYieldLite.at(contractAddress, signer);
+  // const contract = await MotoYieldLite.at('tb1p...contract', signer);
 
-    // Deposit LP
-    // await contract.deposit(lpAmount).sendTransaction({ gasLimit: 400_000n });
+  // 1) Deposit LP (after LP approve)
+  // const mintedShares = await contract.deposit(depositAmount).sendTransaction();
 
-    // Manual harvest
-    // await contract.harvest().sendTransaction({ gasLimit: 300_000n });
+  // 2) Manual harvest
+  // await contract.harvest().sendTransaction();
 
-    // Withdraw partial LP
-    // await contract.withdraw(500_000n).sendTransaction({ gasLimit: 450_000n });
+  // 3) Partial withdraw by shares
+  // const partial = await contract.withdraw(sharesToWithdraw).sendTransaction();
 
-    // Read balance
-    // const me = await signer.getAddress();
-    // const bal = await contract.balanceOf(me);
-    // console.log('Vault balance:', bal.toString());
+  // 4) Full withdraw remaining shares
+  // const me = await signer.getAddress();
+  // const remainingShares = await contract.sharesOf(me);
+  // if (remainingShares > 0n) {
+  //   await contract.withdraw(remainingShares).sendTransaction();
+  // }
 
-    console.log('Interaction template ready. Fill in bindings/client details.');
+  console.log('Interaction template complete. Plug in your generated bindings.');
 }
 
 main().catch((err) => {
-    console.error(err);
-    process.exit(1);
+  console.error(err);
+  process.exit(1);
 });
